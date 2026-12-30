@@ -9,6 +9,34 @@ interface StatsResponse {
   recent: { id: number; label: string; n: number; challenges: number; challengesEnabled: boolean; startedAt: number }[];
 }
 
+// Token que devuelve el login de /adm; el servidor lo exige para modificar datos.
+const ADMIN_TOKEN_KEY = 'yn_admin_token';
+
+export type AdminResult = 'ok' | 'unauthorized' | 'error';
+
+export function hasAdminSession(): boolean {
+  return sessionStorage.getItem(ADMIN_TOKEN_KEY) !== null;
+}
+
+async function adminFetch(url: string, init: RequestInit = {}): Promise<Response | 'unauthorized' | 'error'> {
+  const token = sessionStorage.getItem(ADMIN_TOKEN_KEY) ?? '';
+  try {
+    const res = await fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } });
+    if (res.ok) return res;
+    if (res.status !== 401) return 'error';
+    // No borrar un token más nuevo si la respuesta llega tras volver a entrar
+    if (sessionStorage.getItem(ADMIN_TOKEN_KEY) === token) sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    return 'unauthorized';
+  } catch {
+    return 'error';
+  }
+}
+
+async function adminRequest(url: string, init: RequestInit): Promise<AdminResult> {
+  const res = await adminFetch(url, init);
+  return typeof res === 'string' ? res : 'ok';
+}
+
 function formatWhen(ms: number): string {
   const d = new Date(ms);
   const now = new Date();
@@ -34,18 +62,51 @@ export async function fetchLists(): Promise<QuestionList[]> {
   return SEED_LISTS;
 }
 
-export async function saveLists(lists: QuestionList[]): Promise<boolean> {
+// Listas completas, también las protegidas. Sin listas de fábrica como alternativa:
+// si fallara la carga, editarlas y guardar machacaría las del servidor.
+export async function fetchAdminLists(): Promise<QuestionList[] | 'unauthorized' | 'error'> {
+  const res = await adminFetch('/api/admin/lists');
+  if (typeof res === 'string') return res;
   try {
-    const res = await fetch('/api/lists', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(lists),
-      keepalive: true,
-    });
-    return res.ok;
+    const data = await res.json();
+    return Array.isArray(data) ? data : 'error';
   } catch {
-    return false;
+    return 'error';
   }
+}
+
+const WRONG_PASSWORD = 'Contraseña incorrecta';
+const CHECK_FAILED = 'No se pudo comprobar la contraseña';
+
+function rejectedMessage(res: Response): string {
+  if (res.status !== 429) return CHECK_FAILED;
+  const minutes = Math.max(1, Math.ceil(Number(res.headers.get('Retry-After')) / 60) || 1);
+  return `Demasiados intentos. Prueba de nuevo en ${minutes} min`;
+}
+
+// Devuelve las preguntas de una lista protegida o, si no se abre, el mensaje de error.
+export async function unlockList(id: string, password: string): Promise<string[] | string> {
+  try {
+    const res = await fetch(`/api/lists/${encodeURIComponent(id)}/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    if (!res.ok) return rejectedMessage(res);
+    const data = await res.json();
+    return data.ok === true && Array.isArray(data.questions) ? data.questions : WRONG_PASSWORD;
+  } catch {
+    return CHECK_FAILED;
+  }
+}
+
+export function saveLists(lists: QuestionList[]): Promise<AdminResult> {
+  return adminRequest('/api/lists', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(lists),
+    keepalive: true,
+  });
 }
 
 export async function fetchChallenges(): Promise<string[]> {
@@ -61,40 +122,33 @@ export async function fetchChallenges(): Promise<string[]> {
   return SEED_CHALLENGES;
 }
 
-export async function saveChallenges(challenges: string[]): Promise<boolean> {
-  try {
-    const res = await fetch('/api/challenges', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(challenges),
-      keepalive: true,
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+export function saveChallenges(challenges: string[]): Promise<AdminResult> {
+  return adminRequest('/api/challenges', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(challenges),
+    keepalive: true,
+  });
 }
 
-export async function fetchStats(): Promise<Stats> {
+export async function fetchStats(): Promise<Stats | 'unauthorized' | 'error'> {
+  const res = await adminFetch('/api/stats');
+  if (typeof res === 'string') return res;
   try {
-    const res = await fetch('/api/stats');
-    if (res.ok) {
-      const data: StatsResponse = await res.json();
-      return {
-        games: data.games ?? 0,
-        questions: data.questions ?? 0,
-        challenges: data.challenges ?? 0,
-        byCat: data.byCat ?? {},
-        recent: (data.recent ?? []).map((r) => ({
-          id: r.id, label: r.label, n: r.n, challenges: r.challenges,
-          challengesEnabled: r.challengesEnabled, when: formatWhen(r.startedAt),
-        })),
-      };
-    }
+    const data: StatsResponse = await res.json();
+    return {
+      games: data.games ?? 0,
+      questions: data.questions ?? 0,
+      challenges: data.challenges ?? 0,
+      byCat: data.byCat ?? {},
+      recent: (data.recent ?? []).map((r) => ({
+        id: r.id, label: r.label, n: r.n, challenges: r.challenges,
+        challengesEnabled: r.challengesEnabled, when: formatWhen(r.startedAt),
+      })),
+    };
   } catch {
-    // sin conexión — estadísticas vacías
+    return 'error';
   }
-  return { games: 0, questions: 0, challenges: 0, byCat: {}, recent: [] };
 }
 
 export async function startGameRemote(label: string, challengesEnabled: boolean): Promise<number | null> {
@@ -111,18 +165,22 @@ export async function startGameRemote(label: string, challengesEnabled: boolean)
   return null;
 }
 
-export async function checkAdminPassword(password: string): Promise<boolean> {
+// Abre la sesión de administración. Devuelve null si va bien o el mensaje de error.
+export async function loginAdmin(password: string): Promise<string | null> {
   try {
     const res = await fetch('/api/admin/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password }),
     });
-    if (res.ok) return (await res.json()).ok === true;
+    if (!res.ok) return rejectedMessage(res);
+    const data = await res.json();
+    if (data.ok !== true || typeof data.token !== 'string') return WRONG_PASSWORD;
+    sessionStorage.setItem(ADMIN_TOKEN_KEY, data.token);
+    return null;
   } catch {
-    // sin conexión con el servidor
+    return CHECK_FAILED;
   }
-  return false;
 }
 
 export function recordQuestionRemote(game: Promise<number | null>, catId: string): void {
@@ -144,11 +202,6 @@ export function recordChallengeRemote(game: Promise<number | null>): void {
   }).catch(() => { /* sin conexión — se pierde el evento */ });
 }
 
-export async function deleteGameRemote(id: number): Promise<boolean> {
-  try {
-    const res = await fetch(`/api/games/${id}`, { method: 'DELETE' });
-    return res.ok;
-  } catch {
-    return false;
-  }
+export function deleteGameRemote(id: number): Promise<AdminResult> {
+  return adminRequest(`/api/games/${id}`, { method: 'DELETE' });
 }

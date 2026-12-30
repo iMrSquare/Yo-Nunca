@@ -1,0 +1,38 @@
+# Configuración de `bun lint`. Bun solo se usa como herramienta de desarrollo
+# y en CI; la app se instala, compila y ejecuta con npm, Vite y Node.
+#
+# Las reglas recomendadas ya vienen activas. Aquí se añaden las que faltan y se
+# endurecen las opciones más laxas, para igualar la configuración de ESLint
+# anterior (js, typescript-eslint, react-hooks y react-refresh).
+[lint]
+ignorePatterns = ["dist/", "dev-dist/"]
+
+[lint.rules]
+"no-constant-binary-expression" = ["error", { allowLiteralToggle = false }]
+"no-empty-pattern" = ["error", { allowObjectPatternsAsParameters = false }]
+"no-irregular-whitespace" = ["error", { skipComments = false, skipTemplates = false, skipJSXText = false, skipRegExps = false }]
+"no-loss-of-precision" = ["error", { ignoreDecimals = false }]
+"@typescript-eslint/no-namespace" = ["error", { allowDeclarations = false }]
+"@typescript-eslint/no-require-imports" = "error"
+"@typescript-eslint/no-unused-expressions" = ["error", { allowShortCircuit = false, allowTernary = false, allowTaggedTemplates = false }]
+# Bun ignora por defecto los nombres que empiezan por "_"; ESLint no lo hacía.
+"@typescript-eslint/no-unused-vars" = ["error", { argsIgnorePattern = "^$", varsIgnorePattern = "^$", caughtErrorsIgnorePattern = "^$", destructuredArrayIgnorePattern = "^$", ignoreRestSiblings = false }]
+
+# React Hooks y React Compiler
+"react-hooks/static-components" = "error"
+"react-hooks/use-memo" = "error"
+"react-hooks/preserve-manual-memoization" = "error"
+"react-hooks/incompatible-library" = "warn"
+"react-hooks/immutability" = "error"
+"react-hooks/globals" = "error"
+"react-hooks/refs" = "error"
+"react-hooks/set-state-in-effect" = "error"
+"react-hooks/error-boundaries" = "error"
+"react-hooks/purity" = "error"
+"react-hooks/set-state-in-render" = "error"
+"react-hooks/unsupported-syntax" = "warn"
+"react-hooks/config" = "error"
+"react-hooks/gating" = "error"
+
+# Equivale a react-refresh/only-export-components (preset de Vite)
+"react/only-export-components" = ["error", { allowConstantExport = true }]

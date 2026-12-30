@@ -49,6 +49,12 @@ export default function App() {
 
   const toggleCat = (id: string) => setSelected((s) => ({ ...s, [id]: !s[id] }));
 
+  // La lista sigue marcada como `locked`: Setup decide cuándo volver a pedir la contraseña
+  const unlockCat = (id: string, questions: string[]) => {
+    setLists((ls) => ls.map((l) => (l.id === id ? { ...l, questions } : l)));
+    setSelected((s) => ({ ...s, [id]: true }));
+  };
+
   const startGame = () => {
     const q = buildQueue(lists, selected);
     if (!q.length) return;
@@ -109,6 +115,7 @@ export default function App() {
             lists={lists}
             selected={selected}
             onToggle={toggleCat}
+            onUnlock={unlockCat}
             onBack={() => setScreen('home')}
             onStart={startGame}
             challengesEnabled={challengesEnabled}

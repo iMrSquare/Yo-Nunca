@@ -11,7 +11,34 @@ permissions:
   packages: write
 
 jobs:
+  comprobar:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26.15.1'
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Comprobar tipos
+        run: npm run check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Auditar dependencias
+        run: npm audit --audit-level=high
+
   build-and-push:
+    needs: comprobar
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

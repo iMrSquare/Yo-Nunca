@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SEED_LISTS, SEED_CHALLENGES } from './seed.js';
+import { hashPassword, isHashed } from './passwords.js';
 
 const dataDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
 mkdirSync(dataDir, { recursive: true });
@@ -56,7 +57,7 @@ const insertQuestion = db.prepare(
 
 function insertLists(lists) {
   lists.forEach((l, i) => {
-    insertList.run(l.id, l.name, l.color, l.password ?? null, i);
+    insertList.run(l.id, l.name, l.color, l.passwordHash ?? null, i);
     l.questions.forEach((q, j) => insertQuestion.run(l.id, j, q));
   });
 }
@@ -88,6 +89,27 @@ function ensureColumn(table, column, def) {
 ensureColumn('games', 'challenges_shown', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('games', 'challenges_enabled', 'INTEGER NOT NULL DEFAULT 0');
 
+// Versiones anteriores guardaban las contraseñas de las listas en claro.
+function hashPlainPasswords() {
+  const plain = db.prepare("SELECT id, password FROM lists WHERE password IS NOT NULL AND password <> ''").all()
+    .filter((l) => !isHashed(l.password));
+  if (!plain.length) return;
+  const update = db.prepare('UPDATE lists SET password = ? WHERE id = ?');
+  db.exec('BEGIN');
+  try {
+    for (const l of plain) update.run(hashPassword(l.password), l.id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  // Sin esto, el texto original seguiría en páginas libres del archivo y en el WAL
+  db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE);');
+  console.log(`Contraseñas de listas convertidas a hash: ${plain.length}`);
+}
+hashPlainPasswords();
+
+// `passwordHash` es de uso interno: no debe salir nunca por la API.
 export function getLists() {
   const lists = db.prepare('SELECT id, name, color, password FROM lists ORDER BY position').all();
   const byList = db.prepare('SELECT list_id, text FROM questions ORDER BY position').all();
@@ -95,17 +117,27 @@ export function getLists() {
     id: l.id,
     name: l.name,
     color: l.color,
-    ...(l.password ? { password: l.password } : {}),
+    ...(l.password ? { passwordHash: l.password } : {}),
     questions: byList.filter((q) => q.list_id === l.id).map((q) => q.text),
   }));
 }
 
+// Con `password` se fija una contraseña nueva; con `hasPassword` se conserva la
+// guardada; sin ninguna de las dos, la lista queda abierta. Devuelve false, sin
+// guardar nada, si hay que conservar una contraseña que ya no existe.
 export function replaceLists(lists) {
+  const stored = new Map(getLists().map((l) => [l.id, l.passwordHash]));
+  if (lists.some((l) => !l.password && l.hasPassword && !stored.get(l.id))) return false;
+  const hashed = lists.map((l) => {
+    const passwordHash = l.password ? hashPassword(l.password) : l.hasPassword ? stored.get(l.id) : null;
+    return { ...l, passwordHash };
+  });
   db.exec('BEGIN');
   try {
     db.exec('DELETE FROM questions; DELETE FROM lists;');
-    insertLists(lists);
+    insertLists(hashed);
     db.exec('COMMIT');
+    return true;
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;

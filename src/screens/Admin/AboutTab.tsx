@@ -1,6 +1,6 @@
 import type { Theme } from '../../theme';
 
-const APP_VERSION = '0.1.2';
+const APP_VERSION = '0.1.3';
 const AUTHOR_URL = 'https://imrsquare.com';
 const GITHUB_URL = 'https://github.com/iMrSquare/Yo-Nunca';
 

@@ -38,7 +38,7 @@ export default function EditList({ t, list, locked, onRename, onAddQuestion, onU
     setPwdInput('');
   };
 
-  const hasPassword = !!list.password;
+  const hasPassword = !!list.hasPassword;
 
   const exportList = () => {
     // Sin password ni id: es contenido para compartir/respaldar, no una

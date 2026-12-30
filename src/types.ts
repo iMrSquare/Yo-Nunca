@@ -5,7 +5,13 @@ export interface QuestionList {
   name: string;
   color: string;
   questions: string[];
+  /** Solo en administración: indica si hay contraseña (el servidor nunca la devuelve). */
+  hasPassword?: boolean;
+  /** Contraseña nueva pendiente de guardar. */
   password?: string;
+  /** Lista protegida: `questions` llega vacía hasta desbloquearla. */
+  locked?: boolean;
+  questionCount?: number;
 }
 
 export interface RecentEntry {

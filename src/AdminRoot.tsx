@@ -1,31 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import type { QuestionList, Stats } from './types';
 import { THEME } from './theme';
-import { fetchLists, fetchStats, saveLists, fetchChallenges, saveChallenges, checkAdminPassword, deleteGameRemote } from './storage';
+import { fetchAdminLists, fetchStats, saveLists, fetchChallenges, saveChallenges, loginAdmin, hasAdminSession, deleteGameRemote, type AdminResult } from './storage';
 import { SEED_LIST_IDS } from './seed';
 import Admin, { type AdminTab } from './screens/Admin/Admin';
 
 const t = THEME;
-const SESSION_KEY = 'yn_admin_ok';
 const PALETTE = ['#5b8def', '#2bb673', '#ff5d8f', '#f5a623', '#9b5cff', '#ff7a45', '#ff2e6e', '#16b89a', '#e0ad63'];
 
-function PasswordGate({ onUnlock }: { onUnlock: () => void }) {
+function PasswordGate({ expired, onUnlock }: { expired: boolean; onUnlock: () => void }) {
   const [value, setValue] = useState('');
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
 
   const submit = async () => {
     if (checking) return;
     setChecking(true);
-    const ok = await checkAdminPassword(value);
+    const failure = await loginAdmin(value);
     setChecking(false);
-    if (ok) {
-      sessionStorage.setItem(SESSION_KEY, '1');
+    if (failure === null) {
       onUnlock();
     } else {
-      setError(true);
+      setError(failure);
       setValue('');
-      setTimeout(() => setError(false), 1800);
+      setTimeout(() => setError(null), 4000);
     }
   };
 
@@ -33,7 +31,9 @@ function PasswordGate({ onUnlock }: { onUnlock: () => void }) {
     <div style={{ height: '100%', background: t.bg, display: 'flex', justifyContent: 'center', alignItems: 'center', fontFamily: t.fontBody, color: t.text }}>
       <div style={{ width: '100%', maxWidth: 340, padding: '0 30px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20 }}>
         <div style={{ fontFamily: t.fontHead, fontWeight: 700, fontSize: 32, lineHeight: 1, ...t.titleStyle }}>Ajustes</div>
-        <div style={{ fontSize: 14, color: t.dim, textAlign: 'center' }}>Introduce la contraseña para continuar</div>
+        <div style={{ fontSize: 14, color: t.dim, textAlign: 'center' }}>
+          {expired ? 'La sesión ha caducado. Vuelve a entrar para continuar sin perder los cambios.' : 'Introduce la contraseña para continuar'}
+        </div>
 
         <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <input
@@ -51,7 +51,7 @@ function PasswordGate({ onUnlock }: { onUnlock: () => void }) {
             }}
           />
           {error && (
-            <div style={{ fontSize: 13, color: '#ff5a6a', textAlign: 'center' }}>Contraseña incorrecta</div>
+            <div style={{ fontSize: 13, color: '#ff5a6a', textAlign: 'center' }}>{error}</div>
           )}
           <button
             onClick={submit}
@@ -67,7 +67,10 @@ function PasswordGate({ onUnlock }: { onUnlock: () => void }) {
 }
 
 export default function AdminRoot() {
-  const [unlocked, setUnlocked] = useState(() => sessionStorage.getItem(SESSION_KEY) === '1');
+  const [unlocked, setUnlocked] = useState(hasAdminSession);
+  const [expired, setExpired] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   const [adminTab, setAdminTab] = useState<AdminTab>('lists');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [lists, setLists] = useState<QuestionList[] | null>(null);
@@ -77,25 +80,59 @@ export default function AdminRoot() {
   const dirtyChallenges = useRef(false);
 
   useEffect(() => {
-    fetchLists().then((ls) => setLists((cur) => cur ?? ls));
     fetchChallenges().then((cs) => setChallenges((cur) => cur ?? cs));
-    fetchStats().then(setStats);
   }, []);
+
+  // Si el servidor rechaza la sesión se vuelve a pedir la contraseña. Los cambios
+  // siguen en memoria y se guardan al entrar de nuevo (los efectos dependen de `unlocked`).
+  const checkSession = (result: AdminResult) => {
+    if (result !== 'unauthorized' || hasAdminSession()) return;
+    setExpired(true);
+    setUnlocked(false);
+  };
+
+  // Las estadísticas y las listas completas exigen sesión, así que se piden tras entrar
+  useEffect(() => {
+    if (!unlocked) return;
+    fetchStats().then((result) => {
+      if (typeof result === 'string') checkSession(result);
+      else setStats(result);
+    });
+  }, [unlocked]);
+
+  useEffect(() => {
+    if (!unlocked || lists || loadError) return;
+    fetchAdminLists().then((result) => {
+      if (Array.isArray(result)) setLists((cur) => cur ?? result);
+      else if (result === 'unauthorized') checkSession(result);
+      else setLoadError(true);
+    });
+  }, [unlocked, lists, loadError]);
 
   // Guarda en el servidor con un pequeño debounce, solo tras cambios del usuario
   useEffect(() => {
-    if (!lists || !dirty.current) return;
-    const id = setTimeout(() => { saveLists(lists); }, 500);
+    if (!unlocked || !lists || !dirty.current) return;
+    const id = setTimeout(() => {
+      saveLists(lists).then((result) => {
+        checkSession(result);
+        setSaveError(result === 'error');
+      });
+    }, 500);
     return () => clearTimeout(id);
-  }, [lists]);
+  }, [lists, unlocked]);
 
   useEffect(() => {
-    if (!challenges || !dirtyChallenges.current) return;
-    const id = setTimeout(() => { saveChallenges(challenges); }, 500);
+    if (!unlocked || !challenges || !dirtyChallenges.current) return;
+    const id = setTimeout(() => {
+      saveChallenges(challenges).then((result) => {
+        checkSession(result);
+        setSaveError(result === 'error');
+      });
+    }, 500);
     return () => clearTimeout(id);
-  }, [challenges]);
+  }, [challenges, unlocked]);
 
-  if (!unlocked) return <PasswordGate onUnlock={() => setUnlocked(true)} />;
+  if (!unlocked) return <PasswordGate expired={expired} onUnlock={() => setUnlocked(true)} />;
 
   const mutateLists = (fn: (ls: QuestionList[]) => QuestionList[]) => {
     dirty.current = true;
@@ -140,7 +177,13 @@ export default function AdminRoot() {
 
   const deleteGame = (id: number) => {
     setStats((s) => ({ ...s, games: Math.max(0, s.games - 1), recent: s.recent.filter((r) => r.id !== id) }));
-    deleteGameRemote(id).then(() => fetchStats().then(setStats));
+    deleteGameRemote(id).then(async (deleted) => {
+      checkSession(deleted);
+      if (deleted === 'unauthorized') return;
+      const result = await fetchStats();
+      if (typeof result === 'string') checkSession(result);
+      else setStats(result);
+    });
   };
 
   const adminBack = () => {
@@ -150,8 +193,15 @@ export default function AdminRoot() {
 
   if (!lists || !challenges) {
     return (
-      <div style={{ height: '100%', background: t.bg, display: 'flex', justifyContent: 'center', alignItems: 'center', fontFamily: t.fontBody, color: t.dim }}>
-        Cargando…
+      <div style={{ height: '100%', background: t.bg, display: 'flex', flexDirection: 'column', gap: 16, justifyContent: 'center', alignItems: 'center', fontFamily: t.fontBody, color: t.dim }}>
+        {loadError ? (
+          <>
+            No se pudieron cargar las listas
+            <button onClick={() => setLoadError(false)} style={{ padding: '10px 18px', borderRadius: 99, background: t.surface2, color: t.text, fontWeight: 600, fontSize: 14 }}>
+              Reintentar
+            </button>
+          </>
+        ) : 'Cargando…'}
       </div>
     );
   }
@@ -159,6 +209,11 @@ export default function AdminRoot() {
   return (
     <div style={{ height: '100%', background: t.bg, display: 'flex', justifyContent: 'center', alignItems: 'stretch', fontFamily: t.fontBody, color: t.text }}>
       <div style={{ width: '100%', maxWidth: 460, height: '100%', position: 'relative', display: 'flex', flexDirection: 'column', overflow: 'hidden', paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+        {saveError && (
+          <div role="alert" style={{ margin: '14px 24px 0', padding: '12px 14px', borderRadius: 14, border: '1px solid #ff5a6a', color: '#ff5a6a', fontSize: 13, lineHeight: 1.4 }}>
+            No se han podido guardar los últimos cambios. Si sigue ocurriendo, recarga la página.
+          </div>
+        )}
         <Admin
           t={t}
           lists={lists}
@@ -175,7 +230,7 @@ export default function AdminRoot() {
           onAddQuestion={(text) => editingId && updateList(editingId, (l) => ({ ...l, questions: [text, ...l.questions] }))}
           onUpdateQuestion={(i, val) => editingId && updateList(editingId, (l) => ({ ...l, questions: l.questions.map((q, j) => (j === i ? val : q)) }))}
           onDeleteQuestion={(i) => editingId && updateList(editingId, (l) => ({ ...l, questions: l.questions.filter((_, j) => j !== i) }))}
-          onSetPassword={(pwd) => editingId && !SEED_LIST_IDS.has(editingId) && updateList(editingId, (l) => ({ ...l, password: pwd }))}
+          onSetPassword={(pwd) => editingId && !SEED_LIST_IDS.has(editingId) && updateList(editingId, (l) => ({ ...l, password: pwd, hasPassword: !!pwd }))}
           onDeleteList={deleteList}
           editingLocked={!!editingId && SEED_LIST_IDS.has(editingId)}
           onAddChallenge={addChallenge}

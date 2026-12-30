@@ -23,11 +23,17 @@ services:
     container_name: yo-nunca
     restart: unless-stopped
     environment:
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Define ADMIN_PASSWORD en el archivo .env}
     ports:
       - "3015:3000"
     volumes:
       - ./data:/app/server/data
+```
+
+Junto a él, crea un archivo `.env` con la contraseña de administración:
+
+```bash
+ADMIN_PASSWORD=pon-aqui-una-contraseña-larga
 ```
 
 Y levántalo:
@@ -36,21 +42,20 @@ Y levántalo:
 docker compose up -d
 ```
 
-## 2. Contraseña de administración por defecto
-
-Si no defines `ADMIN_PASSWORD`, se usa la contraseña por defecto:
-
-```
-cambiame123
-```
-
-Cámbiala antes de exponer la app fuera de tu red local (ver variables de entorno abajo).
-
-## 3. Variables de entorno
+## 2. Variables de entorno
 
 | Variable | Obligatoria | Por defecto | Descripción |
 |---|---|---|---|
-| `ADMIN_PASSWORD` | No | `cambiame123` | Contraseña de acceso al panel de administración (`/adm`). Se lee en tiempo de ejecución: para cambiarla basta con editarla y hacer `docker compose up -d`, sin reconstruir la imagen. |
+| `ADMIN_PASSWORD` | Sí | — | Contraseña de acceso al panel de administración (`/adm`). Si falta, el servidor no arranca. Se lee en tiempo de ejecución: para cambiarla basta con editarla y hacer `docker compose up -d`, sin reconstruir la imagen; al cambiarla se cierran las sesiones abiertas. |
+
+## 3. Seguridad
+
+- **Sesión de administración**: modificar listas y retos, borrar partidas y ver las estadísticas exige haber entrado en `/adm`. La sesión dura 12 horas.
+- **Listas protegidas**: el servidor solo entrega sus preguntas tras comprobar la contraseña, que se guarda como hash (scrypt), nunca en claro. Si la olvidas, pon otra desde el panel.
+- **Límite de intentos**: tras 5 contraseñas fallidas en `/adm`, o 10 en una lista, hay que esperar hasta 15 minutos.
+- **Contenedor**: el servidor se ejecuta con un usuario sin privilegios (`node`, uid 1000), que pasa a ser el dueño de `./data` al arrancar.
+
+Si la expones a Internet, hazlo siempre por HTTPS, con un proxy inverso o un túnel. Con Cloudflare, el límite de intentos distingue a cada visitante por la cabecera `CF-Connecting-IP`; con otros proxies, todas las visitas comparten el mismo límite.
 
 ## 4. Primer acceso
 

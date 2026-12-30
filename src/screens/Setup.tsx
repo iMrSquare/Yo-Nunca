@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import type { Theme } from '../theme';
 import type { QuestionList } from '../types';
+import { unlockList } from '../storage';
 
 interface Props {
   t: Theme;
   lists: QuestionList[];
   selected: Record<string, boolean>;
   onToggle: (id: string) => void;
+  onUnlock: (id: string, questions: string[]) => void;
   onBack: () => void;
   onStart: () => void;
   challengesEnabled: boolean;
@@ -22,11 +24,12 @@ function LockIcon({ color }: { color: string }) {
   );
 }
 
-export default function Setup({ t, lists, selected, onToggle, onBack, onStart, challengesEnabled, onToggleChallenges }: Props) {
+export default function Setup({ t, lists, selected, onToggle, onUnlock, onBack, onStart, challengesEnabled, onToggleChallenges }: Props) {
   const [unlockedIds, setUnlockedIds] = useState<Set<string>>(new Set());
   const [modal, setModal] = useState<{ id: string; name: string; color: string } | null>(null);
   const [modalPwd, setModalPwd] = useState('');
-  const [modalError, setModalError] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
 
   const selectedCount = lists.filter((l) => selected[l.id]).length;
@@ -34,31 +37,35 @@ export default function Setup({ t, lists, selected, onToggle, onBack, onStart, c
   const canStart = selectedCount > 0 && totalQuestions > 0;
 
   const handleToggle = (list: QuestionList) => {
-    const isLocked = !!list.password;
+    const isLocked = !!list.locked;
     const isUnlocked = unlockedIds.has(list.id);
     const isOn = !!selected[list.id];
     if (isLocked && !isUnlocked && !isOn) {
       setModal({ id: list.id, name: list.name, color: list.color });
       setModalPwd('');
-      setModalError(false);
+      setModalError(null);
     } else {
       onToggle(list.id);
     }
   };
 
-  const submitModal = () => {
-    if (!modal) return;
-    const list = lists.find((l) => l.id === modal.id);
-    if (modalPwd === list?.password) {
+  const submitModal = async () => {
+    if (!modal || checking) return;
+    setChecking(true);
+    const result = await unlockList(modal.id, modalPwd);
+    setChecking(false);
+    if (Array.isArray(result)) {
       setUnlockedIds((prev) => new Set([...prev, modal.id]));
-      onToggle(modal.id);
+      onUnlock(modal.id, result);
       setModal(null);
     } else {
-      setModalError(true);
+      setModalError(result);
       setModalPwd('');
-      setTimeout(() => setModalError(false), 1800);
+      setTimeout(() => setModalError(null), 4000);
     }
   };
+
+  const closeModal = () => { if (!checking) setModal(null); };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -74,7 +81,7 @@ export default function Setup({ t, lists, selected, onToggle, onBack, onStart, c
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9 }}>
           {lists.map((cat) => {
             const on = !!selected[cat.id];
-            const isLocked = !!cat.password && !unlockedIds.has(cat.id);
+            const isLocked = !!cat.locked && !unlockedIds.has(cat.id);
             return (
               <button
                 key={cat.id}
@@ -95,7 +102,7 @@ export default function Setup({ t, lists, selected, onToggle, onBack, onStart, c
                   }
                 </div>
                 <div style={{ fontFamily: t.fontHead, fontWeight: 600, fontSize: 14, lineHeight: 1.15, textAlign: 'left', marginTop: 9 }}>{cat.name}</div>
-                <div style={{ fontSize: 11, color: t.dim, textAlign: 'left', marginTop: 3 }}>{cat.questions.length} preguntas</div>
+                <div style={{ fontSize: 11, color: t.dim, textAlign: 'left', marginTop: 3 }}>{cat.questionCount ?? cat.questions.length} preguntas</div>
               </button>
             );
           })}
@@ -150,7 +157,7 @@ export default function Setup({ t, lists, selected, onToggle, onBack, onStart, c
       {/* Modal contraseña */}
       {modal && (
         <div
-          onClick={() => setModal(null)}
+          onClick={closeModal}
           style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, backdropFilter: 'blur(6px)', zIndex: 10 }}
         >
           <div
@@ -176,14 +183,14 @@ export default function Setup({ t, lists, selected, onToggle, onBack, onStart, c
               }}
             />
             {modalError && (
-              <div style={{ fontSize: 13, color: '#ff5a6a', marginTop: 8 }}>Contraseña incorrecta</div>
+              <div style={{ fontSize: 13, color: '#ff5a6a', marginTop: 8 }}>{modalError}</div>
             )}
             <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
-              <button onClick={() => setModal(null)} style={{ flex: 1, padding: 14, borderRadius: t.radius, background: t.surface, color: t.dim, fontWeight: 600, fontSize: 15 }}>
+              <button onClick={closeModal} style={{ flex: 1, padding: 14, borderRadius: t.radius, background: t.surface, color: t.dim, fontWeight: 600, fontSize: 15 }}>
                 Cancelar
               </button>
-              <button onClick={submitModal} style={{ flex: 1, padding: 14, borderRadius: t.radius, background: t.heroGrad, color: t.accentText, fontWeight: 700, fontSize: 15, boxShadow: t.btnShadow }}>
-                Desbloquear
+              <button onClick={submitModal} disabled={checking} style={{ opacity: checking ? 0.7 : 1, flex: 1, padding: 14, borderRadius: t.radius, background: t.heroGrad, color: t.accentText, fontWeight: 700, fontSize: 15, boxShadow: t.btnShadow }}>
+                {checking ? 'Comprobando…' : 'Desbloquear'}
               </button>
             </div>
           </div>

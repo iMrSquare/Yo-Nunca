@@ -9,6 +9,11 @@ import { api } from './api.js';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 
+if (!process.env.ADMIN_PASSWORD?.trim()) {
+  console.error('Falta ADMIN_PASSWORD: define la contraseña de administración en el entorno (o en .env con Docker Compose) antes de arrancar.');
+  process.exit(1);
+}
+
 if (!existsSync(dist)) {
   console.error('No existe dist/. Ejecuta primero: npm run build');
   process.exit(1);
